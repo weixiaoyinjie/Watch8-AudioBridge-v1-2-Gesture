@@ -10,13 +10,25 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Unpack source ZIP if needed
+        run: |
+          if [ ! -f settings.gradle ] && [ ! -f settings.gradle.kts ]; then
+            unzip -oq Watch8_AudioBridge_v1_2_Gesture_OneUpload.zip -d .
+          fi
+          test -f wear/build.gradle
+          test -f mobile/build.gradle
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - name: Install SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Check preinstalled Android SDK
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          test -d "$SDK/platforms/android-35" || { echo 'Missing Android SDK platform 35'; exit 1; }
+          test -d "$SDK/build-tools/35.0.0" || { echo 'Missing Android Build Tools 35.0.0'; exit 1; }
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
