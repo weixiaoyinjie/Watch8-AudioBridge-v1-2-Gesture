@@ -1,46 +1,90 @@
-name: Build Watch8 AudioBridge v1.2 (Phone + Wear)
+name: Build Watch8 AudioBridge v1.2
+
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
+
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack source ZIP if needed
+
+      - name: Unpack source ZIP
         run: |
-          if [ ! -f settings.gradle ] && [ ! -f settings.gradle.kts ]; then
+          if [ ! -f settings.gradle ]; then
             unzip -oq Watch8_AudioBridge_v1_2_Gesture_OneUpload.zip -d .
           fi
           test -f wear/build.gradle
           test -f mobile/build.gradle
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Check preinstalled Android SDK
+
+      - name: Check Android SDK
         run: |
-          set -euo pipefail
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          test -d "$SDK/platforms/android-35" || { echo 'Missing Android SDK platform 35'; exit 1; }
-          test -d "$SDK/build-tools/35.0.0" || { echo 'Missing Android Build Tools 35.0.0'; exit 1; }
+          test -d "$SDK/platforms/android-35"
+          test -d "$SDK/build-tools/35.0.0"
+
+      - name: Configure Maven mirror
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("settings.gradle")
+          s = p.read_text()
+          s = s.replace(
+              "mavenCentral()",
+              "maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }; mavenCentral()"
+          )
+          p.write_text(s)
+          PY
+          cat settings.gradle
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build both APKs in ONE job (same debug signing certificate)
-        run: gradle :wear:assembleDebug :mobile:assembleDebug --no-daemon --stacktrace
-      - name: Rename output artifacts
+
+      - name: Build both APKs with retry
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt"
+
+            if gradle :wear:assembleDebug :mobile:assembleDebug \
+              --no-daemon \
+              --max-workers=2 \
+              --stacktrace \
+              --console=plain \
+              -Dorg.gradle.internal.http.connectionTimeout=120000 \
+              -Dorg.gradle.internal.http.socketTimeout=120000; then
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 3 ]; then
+              sleep $((attempt * 60))
+            fi
+          done
+          exit 1
+
+      - name: Rename APK files
         run: |
           mkdir -p release
           cp wear/build/outputs/apk/debug/wear-debug.apk release/Watch8_AudioBridge_WEAR.apk
           cp mobile/build/outputs/apk/debug/mobile-debug.apk release/Watch8_AudioBridge_PHONE.apk
+
       - uses: actions/upload-artifact@v4
         with:
-          name: Watch8-AudioBridge-Wear-and-Phone-APKs
+          name: Watch8-AudioBridge-APKs
           path: release/*.apk
           if-no-files-found: error
